@@ -1,5 +1,5 @@
 // api.js - connection to the backend (http://localhost:8000)
-const API = "http://localhost:8000";
+const API = "https://text-simplifier-backend-vu3s.onrender.com";
 
 async function analyzeAndSimplify(text, mode = "simplify", bullets = null) {
   const r = await fetch(API + "/simplify", {
