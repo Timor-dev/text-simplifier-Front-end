@@ -49,8 +49,8 @@
 </header>
 <main>
   <section class="hero">
-    <h1>Make scientific text easy to read</h1>
-    <p>Paste English or Arabic text, or upload a PDF. English uses T5 and Flesch-Kincaid. Arabic uses phrase rules and reports words per sentence.</p>
+    <h1>Summarize scientific text in bullet points</h1>
+    <p>Paste English or Arabic text, or upload a PDF to get the key points.</p>
   </section>
 
   <section class="card">
@@ -66,11 +66,7 @@
     <div class="note hidden" id="fileNote"></div>
     <textarea dir="auto" id="input" placeholder="Paste a scientific or academic paragraph here..."></textarea>
     <div class="options">
-      <div class="seg" id="modeSeg">
-        <button class="on" data-mode="simplify">Simplify text</button>
-        <button data-mode="bullets">Short bullet points</button>
-      </div>
-      <label class="muted hidden" id="nWrap">Bullets
+      <label class="muted">Number of points
         <select id="nBullets"><option value="">Auto</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select>
       </label>
     </div>
@@ -78,12 +74,13 @@
       <span class="muted" id="count">0 words</span>
       <div class="row">
         <button class="ghost" id="clear">Clear</button>
-        <button class="primary" id="go">Analyze &amp; Simplify</button>
+        <button class="primary" id="go">Summarize in points</button>
       </div>
     </div>
   </section>
 
-  <section id="loading" class="card hidden"><div class="spinner"></div> Model is working...</section>
+  <section id="loading" class="card hidden" role="status"><div class="spinner"></div><span id="loadingText">Preparing your bullet points…</span></section>
+  <p id="summaryError" class="note bad hidden" role="alert"></p>
 
   <section id="results" class="hidden">
     <div class="grid score-grid">
@@ -96,7 +93,7 @@
         <p class="score-caption" id="captionBefore">Estimated reading grade. Lower is easier.</p>
       </div>
       <div class="card score-card">
-        <h2>Result readability</h2>
+        <h2>Summary readability</h2>
         <div class="score"><b id="scoreAfter">-</b><span class="score-max" id="maxAfter">/ 28</span><span id="levelAfter" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markAfter"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -108,15 +105,14 @@
 
     <div class="card">
       <div class="row between">
-        <h2 id="resTitle">Simplified text</h2>
+        <h2 id="resTitle">Summary</h2>
         <div class="row"><button class="ghost" id="dl">Download .txt</button><button class="ghost" id="copy">Copy</button></div>
       </div>
-      <p class="muted">Check scientific terms and quantities against the original before using a rewrite.</p>
-      <div id="bulletsBox" class="hidden"><h3>Key points</h3><ul dir="auto" id="bullets"></ul></div>
-      <div class="compare">
-        <div><h3>Original</h3><p dir="auto" id="orig"></p></div>
-        <div id="simpleCol"><h3 id="simpleTitle">Simplified</h3><p dir="auto" id="simple" class="out"></p></div>
-      </div>
+      <div id="bulletsBox"><ul dir="auto" id="bullets"></ul></div>
+      <details>
+        <summary>Show original text</summary>
+        <p dir="auto" id="orig"></p>
+      </details>
       <div class="stats">
         <div><b id="wBefore">-</b><span>words before</span></div>
         <div><b id="wAfter">-</b><span>words after</span></div>
@@ -193,13 +189,14 @@ const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
 const level = s => s < 8 ? ["Easy", "easy"] : s < 16 ? ["Medium", "medium"] : ["Hard", "hard"];
 const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
 const mins = w => Math.max(1, Math.round(w / 200));
-let mode = "simplify", lastResult = null;
+let lastResult = null;
+const SUMMARY_TIMEOUT_MS = 75000;
 
 const API_BASE = location.hostname === "127.0.0.1" && location.port === "8765" ? "" : "https://text-simplifier-backend-vu3s.onrender.com";
 
 async function backendStatus() {
   try {
-    const res = await fetch(`${API_BASE}/health`);
+    const res = await fetch(`${API_BASE}/health`, {signal: AbortSignal.timeout(45000)});
     if (!res.ok) return null;
     return await res.json();
   } catch (e) {
@@ -207,17 +204,21 @@ async function backendStatus() {
   }
 }
 
-async function analyzeAndSimplify(text, mode, nBullets) {
+async function summarize(text, nBullets, signal) {
   const res = await fetch(`${API_BASE}/simplify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, mode, bullets: nBullets })
+    body: JSON.stringify({ text, mode: "bullets", bullets: nBullets }),
+    signal
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.detail || `Request failed with status ${res.status}`);
   }
   const result = await res.json();
+  if (!Array.isArray(result.bullets) || !result.bullets.length) {
+    throw new Error("The server did not return any points. Try a different passage.");
+  }
   if (/\p{Script=Arabic}/u.test(text) && result.model !== "arabic_rules") {
     throw new Error("Arabic support requires the updated server. Please try again after deployment.");
   }
@@ -239,7 +240,7 @@ $("arabicSample").onclick = () => {
   $("input").dispatchEvent(new Event("input"));
 };
 $("sample").onclick = () => { $("input").value = SAMPLE; $("input").dispatchEvent(new Event("input")); };
-$("clear").onclick = () => { $("input").value = ""; $("input").dispatchEvent(new Event("input")); $("results").classList.add("hidden"); $("fileNote").classList.add("hidden"); };
+$("clear").onclick = () => { $("summaryError").classList.add("hidden"); $("input").value = ""; $("input").dispatchEvent(new Event("input")); $("results").classList.add("hidden"); $("fileNote").classList.add("hidden"); };
 $("copy").onclick = () => {
   navigator.clipboard.writeText(outputText());
   $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy", 1500);
@@ -247,25 +248,19 @@ $("copy").onclick = () => {
 $("dl").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([outputText()], { type: "text/plain" }));
-  a.download = mode === "bullets" ? "summary.txt" : "simplified.txt";
+  a.download = "summary.txt";
   a.click();
 };
 function outputText() {
-  return lastResult && lastResult.bullets.length ? lastResult.bullets.map(b => "- " + b).join("\n") : $("simple").textContent;
+  return lastResult.bullets.map(point => "- " + point).join("\n");
 }
-
-document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
-  mode = b.dataset.mode;
-  document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", x === b));
-  $("nWrap").classList.toggle("hidden", mode !== "bullets");
-});
 
 function note(msg, bad) {
   $("fileNote").textContent = msg;
   $("fileNote").className = "note" + (bad ? " bad" : "");
 }
 async function loadPdf(file) {
-  if (!file) return;
+  if (!file || $("go").disabled) return;
   note("Reading " + file.name + "...");
   try {
     const r = await extractPdf(file);
@@ -295,10 +290,17 @@ $("go").onclick = async () => {
   if (!text) { $("input").focus(); return; }
   $("results").classList.add("hidden");
   $("loading").classList.remove("hidden");
-  $("go").disabled = true;
+  $("summaryError").classList.add("hidden");
+  $("loadingText").textContent = "Preparing your bullet points…";
+  const slowMessage = setTimeout(() => {
+    $("loadingText").textContent = "Still preparing the summary. The server can take longer after a period of inactivity.";
+  }, 12000);
+  const signal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
+  const controls = ["go", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+  controls.forEach(id => $(id).disabled = true);
   try {
     const n = $("nBullets").value;
-    const r = lastResult = await analyzeAndSimplify(text, mode, n ? parseInt(n) : null);
+    const r = lastResult = await summarize(text, n ? Number(n) : null, signal);
     const arabic = r.model === "arabic_rules";
     if (!arabic) showStatus({ok: true, model: r.model});
     else {
@@ -323,29 +325,33 @@ $("go").onclick = async () => {
     }
     const d = r.scoreBefore - r.scoreAfter;
     $("delta").textContent = arabic ? "Arabic phrase rules · Check the meaning against the original." :
-      r.gated ? "Text is already easy, no rewrite needed" :
-      r.simplified === text ? "Original retained. No suitable rewrite found." :
       d === 0 ? "Estimated difficulty unchanged" :
       d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
     $("orig").textContent = text;
-    $("simple").textContent = r.simplified;
-    const isB = (r.bullets || []).length > 0;
-    $("resTitle").textContent = (r.model === "stub" ? "Demo only · " : "") + (isB ? "Short summary" : "Simplified text");
-    $("simpleCol").classList.toggle("hidden", isB);
-    document.querySelector(".compare").style.gridTemplateColumns = isB ? "1fr" : "";
-    const bl = $("bullets"); bl.innerHTML = "";
-    (r.bullets || []).forEach(b => { const li = document.createElement("li"); li.textContent = b; bl.appendChild(li); });
-    $("bulletsBox").classList.toggle("hidden", !(r.bullets || []).length);
-
-    const a = words(text), b = words(r.simplified);
+    $("resTitle").textContent = r.model === "stub" ? "Demo summary" : "Summary";
+    $("bullets").replaceChildren(...r.bullets.map(point => {
+      const item = document.createElement("li");
+      item.textContent = point;
+      return item;
+    }));
+    const a = words(text), b = words(r.bullets.join(" "));
     $("wBefore").textContent = a; $("wAfter").textContent = b;
     $("cut").textContent = Math.abs(Math.round((1 - b / a) * 100)) + "%";
     $("sizeLabel").textContent = b > a ? "more words" : b < a ? "fewer words" : "change in word count";
     $("rt").textContent = Math.max(0, mins(a) - mins(b)) + " min";
     $("results").classList.remove("hidden");
-  } catch (e) { alert("Something went wrong: " + e.message); }
-  $("loading").classList.add("hidden");
-  $("go").disabled = false;
+  } catch (error) {
+    $("summaryError").textContent = signal.aborted
+      ? "The summary took more than 75 seconds. Try again or use a shorter passage."
+      : error instanceof TypeError
+        ? "Could not reach the summary server. Check your connection and try again."
+        : error.message;
+    $("summaryError").classList.remove("hidden");
+  } finally {
+    clearTimeout(slowMessage);
+    $("loading").classList.add("hidden");
+    controls.forEach(id => $(id).disabled = false);
+  }
 };
 
 </script>
