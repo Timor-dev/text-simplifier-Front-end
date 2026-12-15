@@ -17,6 +17,29 @@
  .seg button {padding:8px;font-size:13px}
  #input {font-size:16px}
 }
+
+.score-grid { gap: 12px; margin-bottom: 10px }
+.score-card { min-width: 0; margin: 0; border-top: 3px solid #8176ea }
+.score-card:last-child { border-top-color: #37978a }
+.score-card .score { flex-wrap: wrap; gap: 8px }
+.score-card .score b { font-variant-numeric: tabular-nums; line-height: 1 }
+.score-max { font-size: 16px; font-weight: 600; color: var(--muted) }
+.score-card .gauge { margin: 15px 0 9px; padding-inline: 3px }
+.score-card .bar {
+  background: linear-gradient(to right, #4ade80 27%, #facc15 27% 56.2%, #f87171 56.2%);
+}
+.score-caption { font-size: 13px; color: var(--muted); margin: 9px 0 0 }
+.score-change {
+  margin: 0 0 16px; padding: 10px 12px; border-radius: 9px;
+  background: #eef0ff; color: #342b8a; font-size: 14px;
+}
+#results .stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+}
+#results .stats div { padding: 10px; border-radius: 8px; background: #f5f6fa }
+@media (max-width: 600px) {
+  #results .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
 </style>
 </head>
 <body>
@@ -63,22 +86,25 @@
   <section id="loading" class="card hidden"><div class="spinner"></div> Model is working...</section>
 
   <section id="results" class="hidden">
-    <div class="grid">
-      <div class="card">
-        <h2>1. Scoring <small>difficulty of your text</small></h2>
-        <div class="gauge"><div class="bar"><div class="mark" id="markBefore"></div></div>
-          <div class="ticks"><span>Easy</span><span>Medium</span><span>Hard</span></div></div>
-        <div class="score"><b id="scoreBefore">-</b><span id="levelBefore" class="pill">-</span></div>
-        <p class="muted" id="scale">Scale 0.6 (very easy) to 28 (hard academic).</p>
+    <div class="grid score-grid">
+      <div class="card score-card">
+        <h2>Original readability</h2>
+        <div class="score"><b id="scoreBefore">-</b><span class="score-max" id="maxBefore">/ 28</span><span id="levelBefore" class="pill">-</span></div>
+        <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markBefore"></div></div>
+          <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
+        </div>
+        <p class="score-caption" id="captionBefore">Estimated reading grade. Lower is easier.</p>
       </div>
-      <div class="card">
-        <h2>2. Result <small>after simplification</small></h2>
-        <div class="gauge"><div class="bar"><div class="mark after" id="markAfter"></div></div>
-          <div class="ticks"><span>Easy</span><span>Medium</span><span>Hard</span></div></div>
-        <div class="score"><b id="scoreAfter">-</b><span id="levelAfter" class="pill">-</span></div>
-        <p class="muted" id="delta"></p>
+      <div class="card score-card">
+        <h2>Result readability</h2>
+        <div class="score"><b id="scoreAfter">-</b><span class="score-max" id="maxAfter">/ 28</span><span id="levelAfter" class="pill">-</span></div>
+        <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markAfter"></div></div>
+          <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
+        </div>
+        <p class="score-caption" id="captionAfter">Estimated reading grade. Lower is easier.</p>
       </div>
     </div>
+    <p class="score-change" id="delta" role="status"></p>
 
     <div class="card">
       <div class="row between">
@@ -280,9 +306,12 @@ $("go").onclick = async () => {
       $("status").querySelector("em").textContent = "Arabic · Rule-based";
       $("modelName").textContent = "Arabic phrase rules";
     }
-    document.querySelectorAll(".gauge, .ticks").forEach(el => el.hidden = arabic);
-    document.querySelectorAll(".ticks").forEach(el => el.style.display = arabic ? "none" : "");
-    $("scale").textContent = arabic ? "Average sentence length, not a grade level." : "Flesch-Kincaid scale 0.6 (very easy) to 28 (hard academic).";
+    document.querySelectorAll(".score-card .gauge, .score-max").forEach(el => el.hidden = arabic);
+    for (const key of ["Before", "After"]) {
+      $("caption" + key).textContent = arabic
+        ? "Average words per sentence."
+        : "Flesch–Kincaid reading grade. Lower is easier.";
+    }
     if (arabic) {
       for (const key of ["Before","After"]) {
         $("score"+key).textContent = r["score"+key].toFixed(1);
@@ -311,7 +340,7 @@ $("go").onclick = async () => {
     const a = words(text), b = words(r.simplified);
     $("wBefore").textContent = a; $("wAfter").textContent = b;
     $("cut").textContent = Math.abs(Math.round((1 - b / a) * 100)) + "%";
-    $("sizeLabel").textContent = b > a ? "longer" : "shorter";
+    $("sizeLabel").textContent = b > a ? "more words" : b < a ? "fewer words" : "change in word count";
     $("rt").textContent = Math.max(0, mins(a) - mins(b)) + " min";
     $("results").classList.remove("hidden");
   } catch (e) { alert("Something went wrong: " + e.message); }
