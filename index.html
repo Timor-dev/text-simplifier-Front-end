@@ -40,6 +40,7 @@
 @media (max-width: 600px) {
   #results .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
+#scores.hidden { display: none }
 </style>
 </head>
 <body>
@@ -75,6 +76,7 @@
       <div class="row">
         <button class="ghost" id="clear">Clear</button>
         <button class="primary" id="go">Summarize in points</button>
+        <button class="ghost" id="quick">Quick summary</button>
       </div>
     </div>
   </section>
@@ -83,7 +85,7 @@
   <p id="summaryError" class="note bad hidden" role="alert"></p>
 
   <section id="results" class="hidden">
-    <div class="grid score-grid">
+    <div class="grid score-grid" id="scores">
       <div class="card score-card">
         <h2>Original readability</h2>
         <div class="score"><b id="scoreBefore">-</b><span class="score-max" id="maxBefore">/ 28</span><span id="levelBefore" class="pill">-</span></div>
@@ -117,7 +119,7 @@
         <div><b id="wBefore">-</b><span>words before</span></div>
         <div><b id="wAfter">-</b><span>words after</span></div>
         <div><b id="cut">-</b><span id="sizeLabel">shorter</span></div>
-        <div><b id="rt">-</b><span>reading time saved</span></div>
+        <div><b id="rt">-</b><span>estimated reading time saved</span></div>
       </div>
     </div>
   </section>
@@ -188,9 +190,9 @@ const SAMPLE = "The experiment demonstrated a 12 percent reduction in energy con
 const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
 const level = s => s < 8 ? ["Easy", "easy"] : s < 16 ? ["Medium", "medium"] : ["Hard", "hard"];
 const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
-const mins = w => Math.max(1, Math.round(w / 200));
+
 let lastResult = null;
-const SUMMARY_TIMEOUT_MS = 75000;
+const SUMMARY_TIMEOUT_MS = 30000;
 
 const API_BASE = location.hostname === "127.0.0.1" && location.port === "8765" ? "" : "https://text-simplifier-backend-vu3s.onrender.com";
 
@@ -213,7 +215,9 @@ async function summarize(text, nBullets, signal) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || `Request failed with status ${res.status}`);
+    const error = new Error(data.detail || `Request failed with status ${res.status}`);
+    error.status = res.status;
+    throw error;
   }
   const result = await res.json();
   if (!Array.isArray(result.bullets) || !result.bullets.length) {
@@ -223,6 +227,42 @@ async function summarize(text, nBullets, signal) {
     throw new Error("Arabic support requires the updated server. Please try again after deployment.");
   }
   return result;
+}
+
+
+function quickSummary(text, requested) {
+  const arabic = /\p{Script=Arabic}/u.test(text);
+  const sentences = text.split(/\n\s*\n|(?<=[.!?؟؛])\s+/u)
+    .map(part => part.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const count = requested ?? Math.max(3, Math.min(8, Math.round(words(text) / 60)));
+  const stop = new Set("the that this these those with from were have been would will which into also than their they such only using إلى الذي التي على هذا هذه ذلك تلك فيه فيها كان كانت من أجل".split(" "));
+  const keywords = line => new Set((line.toLowerCase().match(/\p{L}{3,}/gu) || [])
+    .filter(word => !stop.has(word)));
+  const frequency = new Map();
+  const items = sentences.map((line, index) => {
+    const terms = keywords(line);
+    for (const word of terms) frequency.set(word, (frequency.get(word) || 0) + 1);
+    return {line, index, terms};
+  });
+  for (const item of items) {
+    const signalWord = /\b(?:found|showed|increased|decreased|reduced|fell|rose|result|findings|however|did not|was not|were not|only|limited)\b/i.test(item.line)
+      || /ولكن|أظهرت|انخفض|ارتفع|لم |فقط|محدود/u.test(item.line);
+    item.score = [...item.terms].reduce((sum, word) => sum + Math.log1p(frequency.get(word)), 0)
+      / Math.sqrt(Math.max(1, item.terms.size));
+    if (item.index === 0) item.score += 0.5;
+    if (/\p{N}/u.test(item.line)) item.score += 1.0;
+    if (signalWord) item.score += 0.8;
+  }
+  const seen = new Set();
+  const bullets = items.sort((a,b) => b.score - a.score || a.index - b.index)
+    .filter(item => {
+      const key = item.line.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0,count).sort((a,b) => a.index - b.index).map(item => item.line);
+  return {model:"browser_extract", language:arabic ? "ar" : "en", bullets};
 }
 
 const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
@@ -285,7 +325,7 @@ function fill(which, s) {
   requestAnimationFrame(() => setTimeout(() => $("mark" + which).style.left = pct(s), 30));
 }
 
-$("go").onclick = async () => {
+async function runSummary(useQuick = false) {
   const text = $("input").value.trim();
   if (!text) { $("input").focus(); return; }
   $("results").classList.add("hidden");
@@ -293,42 +333,61 @@ $("go").onclick = async () => {
   $("summaryError").classList.add("hidden");
   $("loadingText").textContent = "Preparing your bullet points…";
   const slowMessage = setTimeout(() => {
-    $("loadingText").textContent = "Still preparing the summary. The server can take longer after a period of inactivity.";
+    $("loadingText").textContent = "Waiting for the model. If it does not respond, a quick summary will appear.";
   }, 12000);
   const signal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
-  const controls = ["go", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+  const controls = ["go", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
   controls.forEach(id => $(id).disabled = true);
   try {
     const n = $("nBullets").value;
-    const r = lastResult = await summarize(text, n ? Number(n) : null, signal);
-    const arabic = r.model === "arabic_rules";
-    if (!arabic) showStatus({ok: true, model: r.model});
-    else {
-      $("status").className = "status";
-      $("status").querySelector("em").textContent = "Arabic · Rule-based";
-      $("modelName").textContent = "Arabic phrase rules";
-    }
-    document.querySelectorAll(".score-card .gauge, .score-max").forEach(el => el.hidden = arabic);
-    for (const key of ["Before", "After"]) {
-      $("caption" + key).textContent = arabic
-        ? "Average words per sentence."
-        : "Flesch–Kincaid reading grade. Lower is easier.";
-    }
-    if (arabic) {
-      for (const key of ["Before","After"]) {
-        $("score"+key).textContent = r["score"+key].toFixed(1);
-        $("level"+key).className = "pill";
-        $("level"+key).textContent = "words per sentence";
-      }
+    const requested = n ? Number(n) : null;
+    let result;
+    if (useQuick) {
+      result = quickSummary(text, requested);
     } else {
-      fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
+      try {
+        result = await summarize(text, requested, signal);
+      } catch (error) {
+        if (!signal.aborted && !(error instanceof TypeError) && !(error.status >= 500)) throw error;
+        result = quickSummary(text, requested);
+      }
     }
-    const d = r.scoreBefore - r.scoreAfter;
-    $("delta").textContent = arabic ? "Arabic phrase rules · Check the meaning against the original." :
-      d === 0 ? "Estimated difficulty unchanged" :
-      d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
+    const r = lastResult = result;
+    const quick = r.model === "browser_extract";
+    $("scores").classList.toggle("hidden", quick);
+    if (quick) {
+      $("delta").textContent = (useQuick ? "" : "The model was slow or unavailable. ")
+        + "Quick summary selected sentences from the original text.";
+    } else {
+      const arabic = r.model === "arabic_rules";
+      if (!arabic) showStatus({ok: true, model: r.model});
+      else {
+        $("status").className = "status";
+        $("status").querySelector("em").textContent = "Arabic · Rule-based";
+        $("modelName").textContent = "Arabic phrase rules";
+      }
+      document.querySelectorAll(".score-card .gauge, .score-max").forEach(el => el.hidden = arabic);
+      for (const key of ["Before", "After"]) {
+        $("caption" + key).textContent = arabic
+          ? "Average words per sentence."
+          : "Flesch–Kincaid reading grade. Lower is easier.";
+      }
+      if (arabic) {
+        for (const key of ["Before","After"]) {
+          $("score"+key).textContent = r["score"+key].toFixed(1);
+          $("level"+key).className = "pill";
+          $("level"+key).textContent = "words per sentence";
+        }
+      } else {
+        fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
+      }
+      const d = r.scoreBefore - r.scoreAfter;
+      $("delta").textContent = arabic ? "Arabic phrase rules · Check the meaning against the original." :
+        d === 0 ? "Estimated difficulty unchanged" :
+        d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
+    }
     $("orig").textContent = text;
-    $("resTitle").textContent = r.model === "stub" ? "Demo summary" : "Summary";
+    $("resTitle").textContent = quick ? "Quick summary" : r.model === "stub" ? "Demo summary" : "Summary";
     $("bullets").replaceChildren(...r.bullets.map(point => {
       const item = document.createElement("li");
       item.textContent = point;
@@ -338,21 +397,20 @@ $("go").onclick = async () => {
     $("wBefore").textContent = a; $("wAfter").textContent = b;
     $("cut").textContent = Math.abs(Math.round((1 - b / a) * 100)) + "%";
     $("sizeLabel").textContent = b > a ? "more words" : b < a ? "fewer words" : "change in word count";
-    $("rt").textContent = Math.max(0, mins(a) - mins(b)) + " min";
+    const seconds = Math.max(0, Math.round((a - b) * 0.3));
+    $("rt").textContent = seconds >= 60 ? Math.floor(seconds / 60) + " min " + seconds % 60 + " sec" : seconds + " sec";
     $("results").classList.remove("hidden");
   } catch (error) {
-    $("summaryError").textContent = signal.aborted
-      ? "The summary took more than 75 seconds. Try again or use a shorter passage."
-      : error instanceof TypeError
-        ? "Could not reach the summary server. Check your connection and try again."
-        : error.message;
+    $("summaryError").textContent = error.message || "Could not summarize this text.";
     $("summaryError").classList.remove("hidden");
   } finally {
     clearTimeout(slowMessage);
     $("loading").classList.add("hidden");
     controls.forEach(id => $(id).disabled = false);
   }
-};
+}
+$("go").onclick = () => runSummary();
+$("quick").onclick = () => runSummary(true);
 
 </script>
 </body>
