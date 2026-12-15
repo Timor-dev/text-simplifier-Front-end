@@ -265,7 +265,7 @@ function quickSummary(text, requested) {
   return {model:"browser_extract", language:arabic ? "ar" : "en", bullets};
 }
 
-const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
+const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", server_extract: "Selected original sentences", stub: "Demo mode (model not connected)" };
 function showStatus(h) {
   const ready = h?.ok && h.model === "finetuned";
   $("status").className = "status " + (ready ? "ok" : "off");
@@ -354,6 +354,7 @@ async function runSummary(useQuick = false) {
     }
     const r = lastResult = result;
     const quick = r.model === "browser_extract";
+    const serverExtract = r.model === "server_extract";
     $("scores").classList.toggle("hidden", quick);
     if (quick) {
       $("delta").textContent = (useQuick ? "" : "The model was slow or unavailable. ")
@@ -382,12 +383,12 @@ async function runSummary(useQuick = false) {
         fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
       }
       const d = r.scoreBefore - r.scoreAfter;
-      $("delta").textContent = arabic ? "Arabic phrase rules · Check the meaning against the original." :
+      $("delta").textContent = serverExtract ? "The server selected original sentences." : arabic ? "Arabic phrase rules · Check the meaning against the original." :
         d === 0 ? "Estimated difficulty unchanged" :
         d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
     }
     $("orig").textContent = text;
-    $("resTitle").textContent = quick ? "Quick summary" : r.model === "stub" ? "Demo summary" : "Summary";
+    $("resTitle").textContent = quick ? "Quick summary" : serverExtract ? "Selected key points" : r.model === "stub" ? "Demo summary" : "Summary";
     $("bullets").replaceChildren(...r.bullets.map(point => {
       const item = document.createElement("li");
       item.textContent = point;
