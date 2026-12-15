@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text Simplifier</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.row, header { flex-wrap:wrap }
+.status { max-width:100% }
+#input, #orig, #simple, #bullets { text-align:start; overflow-wrap:anywhere }
+@media(max-width:600px){
+ header {gap:8px}
+ header .tag {display:none}
+ .row {gap:8px}
+ .seg {max-width:100%}
+ .seg button {padding:8px;font-size:13px}
+ #input {font-size:16px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">T</span> Text Simplifier</div>
+  <div class="row"><span class="status" id="status"><i></i><em>Checking server...</em></span><span class="tag">Graduation Project</span></div>
+</header>
+<main>
+  <section class="hero">
+    <h1>Make scientific text easy to read</h1>
+    <p>Paste English or Arabic text, or upload a PDF. English uses T5 and Flesch-Kincaid. Arabic uses phrase rules and reports words per sentence.</p>
+  </section>
+
+  <section class="card">
+    <div class="row between">
+      <label for="input">Your text</label>
+      <div class="row">
+        <button class="link" id="sample">English sample</button>
+        <button class="link" id="arabicSample">Arabic sample</button>
+        <input type="file" id="pdf" accept="application/pdf,.pdf" hidden>
+        <button class="ghost small" id="pdfBtn">Upload PDF</button>
+      </div>
+    </div>
+    <div class="note hidden" id="fileNote"></div>
+    <textarea dir="auto" id="input" placeholder="Paste a scientific or academic paragraph here..."></textarea>
+    <div class="options">
+      <div class="seg" id="modeSeg">
+        <button class="on" data-mode="simplify">Simplify text</button>
+        <button data-mode="bullets">Short bullet points</button>
+      </div>
+      <label class="muted hidden" id="nWrap">Bullets
+        <select id="nBullets"><option value="">Auto</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select>
+      </label>
+    </div>
+    <div class="row between">
+      <span class="muted" id="count">0 words</span>
+      <div class="row">
+        <button class="ghost" id="clear">Clear</button>
+        <button class="primary" id="go">Analyze &amp; Simplify</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="loading" class="card hidden"><div class="spinner"></div> Model is working...</section>
+
+  <section id="results" class="hidden">
+    <div class="grid">
+      <div class="card">
+        <h2>1. Scoring <small>difficulty of your text</small></h2>
+        <div class="gauge"><div class="bar"><div class="mark" id="markBefore"></div></div>
+          <div class="ticks"><span>Easy</span><span>Medium</span><span>Hard</span></div></div>
+        <div class="score"><b id="scoreBefore">-</b><span id="levelBefore" class="pill">-</span></div>
+        <p class="muted" id="scale">Scale 0.6 (very easy) to 28 (hard academic).</p>
+      </div>
+      <div class="card">
+        <h2>2. Result <small>after simplification</small></h2>
+        <div class="gauge"><div class="bar"><div class="mark after" id="markAfter"></div></div>
+          <div class="ticks"><span>Easy</span><span>Medium</span><span>Hard</span></div></div>
+        <div class="score"><b id="scoreAfter">-</b><span id="levelAfter" class="pill">-</span></div>
+        <p class="muted" id="delta"></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <h2 id="resTitle">Simplified text</h2>
+        <div class="row"><button class="ghost" id="dl">Download .txt</button><button class="ghost" id="copy">Copy</button></div>
+      </div>
+      <p class="muted">Check scientific terms and quantities against the original before using a rewrite.</p>
+      <div id="bulletsBox" class="hidden"><h3>Key points</h3><ul dir="auto" id="bullets"></ul></div>
+      <div class="compare">
+        <div><h3>Original</h3><p dir="auto" id="orig"></p></div>
+        <div id="simpleCol"><h3 id="simpleTitle">Simplified</h3><p dir="auto" id="simple" class="out"></p></div>
+      </div>
+      <div class="stats">
+        <div><b id="wBefore">-</b><span>words before</span></div>
+        <div><b id="wAfter">-</b><span>words after</span></div>
+        <div><b id="cut">-</b><span id="sizeLabel">shorter</span></div>
+        <div><b id="rt">-</b><span>reading time saved</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>Text Simplifier &middot; Graduation Project &middot; <span id="modelName"></span></footer>
+<script>
+async function readInBrowser(file) {
+  if (!file || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
+    throw new Error("Please select a valid PDF file.");
+  }
+  if (file.size > 15 * 1024 * 1024) throw new Error("PDF too large (max 15 MB).");
+  // Load only on demand. Keep the document in the browser.
+  const base = location.hostname === "127.0.0.1" && location.port === "8765" ? "./" : "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/";
+  const pdfjsLib = await import(base + "pdf.min.mjs").catch(() => {
+    throw new Error("PDF reader could not load. Check your connection or paste the text.");
+  });
+  pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
+  const task = pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
+  try {
+    const pdf = await task.promise;
+    const maxChars = 60000;
+    const maxPages = Math.min(pdf.numPages, 25);
+    let fullText = "";
+    for (let p = 1; p <= maxPages && fullText.length <= maxChars; p++) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const pageText = content.items.map(item => item.str).join(" ").replace(/\s+/g, " ").trim();
+      if (pageText) fullText += (fullText ? "\n\n" : "") + pageText;
+      page.cleanup();
+    }
+    if (!fullText) throw new Error("No selectable text found in the first 25 pages. The PDF may be scanned.");
+    const text = fullText.slice(0, maxChars).trim().normalize("NFKC");
+    const singleLetters = text.match(/(?:^|\s)\p{Script=Arabic}(?=\s|$)/gu) || [];
+    if (singleLetters.length > 5 && singleLetters.length > text.split(/\s+/).length * 0.3) {
+      throw new Error("The Arabic letters appear separated.");
+    }
+    return {
+      text, pages: pdf.numPages, words: text.split(/\s+/).length,
+      truncated: pdf.numPages > maxPages || fullText.length > maxChars
+    };
+  } finally {
+    await task.destroy();
+  }
+};
+
+async function extractPdf(file) {
+  if (!file || (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name))) {
+    throw new Error("Please select a PDF.");
+  }
+  if (file.size > 15 * 1024 * 1024) throw new Error("PDF too large (max 15 MB).");
+  try {
+    return await readInBrowser(file);
+  } catch (error) {
+    if (API_BASE && !confirm("The browser could not read this PDF reliably. Send the file to the extraction server?")) {
+      throw new Error("Upload cancelled. You can paste the text instead.");
+    }
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch(API_BASE + "/extract-pdf", { method: "POST", body: form });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.text) throw new Error(data.detail || "Could not extract text. Try a PDF with selectable text.");
+    return data;
+  }
+}
+
+const $ = id => document.getElementById(id);
+const SAMPLE = "The experiment demonstrated a 12 percent reduction in energy consumption under identical operating conditions.";
+const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
+const level = s => s < 8 ? ["Easy", "easy"] : s < 16 ? ["Medium", "medium"] : ["Hard", "hard"];
+const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
+const mins = w => Math.max(1, Math.round(w / 200));
+let mode = "simplify", lastResult = null;
+
+const API_BASE = location.hostname === "127.0.0.1" && location.port === "8765" ? "" : "https://text-simplifier-backend-vu3s.onrender.com";
+
+async function backendStatus() {
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function analyzeAndSimplify(text, mode, nBullets) {
+  const res = await fetch(`${API_BASE}/simplify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, mode, bullets: nBullets })
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || `Request failed with status ${res.status}`);
+  }
+  const result = await res.json();
+  if (/\p{Script=Arabic}/u.test(text) && result.model !== "arabic_rules") {
+    throw new Error("Arabic support requires the updated server. Please try again after deployment.");
+  }
+  return result;
+}
+
+const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
+function showStatus(h) {
+  const ready = h?.ok && h.model === "finetuned";
+  $("status").className = "status " + (ready ? "ok" : "off");
+  $("status").querySelector("em").textContent = ready ? "Fine-tuned model connected" : h ? MODEL_LABEL[h.model] || "Model unavailable" : "Server offline";
+  $("modelName").textContent = h ? MODEL_LABEL[h.model] || h.model : "Server offline";
+}
+backendStatus().then(h => { if (!lastResult) showStatus(h); });
+
+$("input").addEventListener("input", () => $("count").textContent = words($("input").value) + " words");
+$("arabicSample").onclick = () => {
+  $("input").value = "في الوقت الراهن تقوم النباتات بتحويل الطاقة الضوئية إلى طاقة كيميائية، مما يؤدي إلى تخزين الطاقة في السكريات.";
+  $("input").dispatchEvent(new Event("input"));
+};
+$("sample").onclick = () => { $("input").value = SAMPLE; $("input").dispatchEvent(new Event("input")); };
+$("clear").onclick = () => { $("input").value = ""; $("input").dispatchEvent(new Event("input")); $("results").classList.add("hidden"); $("fileNote").classList.add("hidden"); };
+$("copy").onclick = () => {
+  navigator.clipboard.writeText(outputText());
+  $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy", 1500);
+};
+$("dl").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([outputText()], { type: "text/plain" }));
+  a.download = mode === "bullets" ? "summary.txt" : "simplified.txt";
+  a.click();
+};
+function outputText() {
+  return lastResult && lastResult.bullets.length ? lastResult.bullets.map(b => "- " + b).join("\n") : $("simple").textContent;
+}
+
+document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", x === b));
+  $("nWrap").classList.toggle("hidden", mode !== "bullets");
+});
+
+function note(msg, bad) {
+  $("fileNote").textContent = msg;
+  $("fileNote").className = "note" + (bad ? " bad" : "");
+}
+async function loadPdf(file) {
+  if (!file) return;
+  note("Reading " + file.name + "...");
+  try {
+    const r = await extractPdf(file);
+    $("input").value = r.text; $("input").dispatchEvent(new Event("input"));
+    note("\u2713 " + file.name + ": " + r.pages + " pages, " + r.words + " words extracted" + (r.truncated ? " (cut to the first part, file is very long)" : ""));
+  } catch (e) { note(e.message, true); }
+  $("pdf").value = "";
+}
+$("pdfBtn").onclick = () => $("pdf").click();
+$("pdf").onchange = e => loadPdf(e.target.files[0]);
+const card = document.querySelector("main .card");
+["dragover", "dragenter"].forEach(ev => card.addEventListener(ev, e => { e.preventDefault(); card.classList.add("drag"); }));
+["dragleave", "drop"].forEach(ev => card.addEventListener(ev, e => { e.preventDefault(); card.classList.remove("drag"); }));
+card.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) loadPdf(f); });
+
+function fill(which, s) {
+  const [name, cls] = level(s);
+  $("score" + which).textContent = s.toFixed(1);
+  $("level" + which).textContent = name;
+  $("level" + which).className = "pill " + cls;
+  $("mark" + which).style.left = "0%";
+  requestAnimationFrame(() => setTimeout(() => $("mark" + which).style.left = pct(s), 30));
+}
+
+$("go").onclick = async () => {
+  const text = $("input").value.trim();
+  if (!text) { $("input").focus(); return; }
+  $("results").classList.add("hidden");
+  $("loading").classList.remove("hidden");
+  $("go").disabled = true;
+  try {
+    const n = $("nBullets").value;
+    const r = lastResult = await analyzeAndSimplify(text, mode, n ? parseInt(n) : null);
+    const arabic = r.model === "arabic_rules";
+    if (!arabic) showStatus({ok: true, model: r.model});
+    else {
+      $("status").className = "status";
+      $("status").querySelector("em").textContent = "Arabic · Rule-based";
+      $("modelName").textContent = "Arabic phrase rules";
+    }
+    document.querySelectorAll(".gauge, .ticks").forEach(el => el.hidden = arabic);
+    document.querySelectorAll(".ticks").forEach(el => el.style.display = arabic ? "none" : "");
+    $("scale").textContent = arabic ? "Average sentence length, not a grade level." : "Flesch-Kincaid scale 0.6 (very easy) to 28 (hard academic).";
+    if (arabic) {
+      for (const key of ["Before","After"]) {
+        $("score"+key).textContent = r["score"+key].toFixed(1);
+        $("level"+key).className = "pill";
+        $("level"+key).textContent = "words per sentence";
+      }
+    } else {
+      fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
+    }
+    const d = r.scoreBefore - r.scoreAfter;
+    $("delta").textContent = arabic ? "Arabic phrase rules · Check the meaning against the original." :
+      r.gated ? "Text is already easy, no rewrite needed" :
+      r.simplified === text ? "Original retained. No suitable rewrite found." :
+      d === 0 ? "Estimated difficulty unchanged" :
+      d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
+    $("orig").textContent = text;
+    $("simple").textContent = r.simplified;
+    const isB = (r.bullets || []).length > 0;
+    $("resTitle").textContent = (r.model === "stub" ? "Demo only · " : "") + (isB ? "Short summary" : "Simplified text");
+    $("simpleCol").classList.toggle("hidden", isB);
+    document.querySelector(".compare").style.gridTemplateColumns = isB ? "1fr" : "";
+    const bl = $("bullets"); bl.innerHTML = "";
+    (r.bullets || []).forEach(b => { const li = document.createElement("li"); li.textContent = b; bl.appendChild(li); });
+    $("bulletsBox").classList.toggle("hidden", !(r.bullets || []).length);
+
+    const a = words(text), b = words(r.simplified);
+    $("wBefore").textContent = a; $("wAfter").textContent = b;
+    $("cut").textContent = Math.abs(Math.round((1 - b / a) * 100)) + "%";
+    $("sizeLabel").textContent = b > a ? "longer" : "shorter";
+    $("rt").textContent = Math.max(0, mins(a) - mins(b)) + " min";
+    $("results").classList.remove("hidden");
+  } catch (e) { alert("Something went wrong: " + e.message); }
+  $("loading").classList.add("hidden");
+  $("go").disabled = false;
+};
+
+</script>
+</body>
+</html>
