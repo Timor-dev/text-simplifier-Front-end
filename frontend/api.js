@@ -1,3 +1,4 @@
+// api.js - connection to the backend (http://localhost:8000)
 const API = "https://text-simplifier-backend-vu3s.onrender.com";
 
 async function analyzeAndSimplify(text, mode = "simplify", bullets = null) {
@@ -11,7 +12,19 @@ async function analyzeAndSimplify(text, mode = "simplify", bullets = null) {
     try { msg = (await r.json()).detail || msg; } catch (e) {}
     throw new Error(msg);
   }
-  return await r.json();
+  return await r.json(); // { scoreBefore, simplified, scoreAfter, bullets, mode, model, chunks }
+}
+
+async function extractPdf(file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const r = await fetch(API + "/extract-pdf", { method: "POST", body: fd });
+  if (!r.ok) {
+    let msg = "Could not read the PDF";
+    try { msg = (await r.json()).detail || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return await r.json(); // { text, pages, words, truncated }
 }
 
 async function backendStatus() {
