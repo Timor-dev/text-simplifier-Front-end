@@ -6,6 +6,69 @@ const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
 const mins = w => Math.max(1, Math.round(w / 200));
 let mode = "simplify", lastResult = null;
 
+const API_BASE = "https://text-simplifier-backend-vu3s.onrender.com";
+
+async function backendStatus() {
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function analyzeAndSimplify(text, mode, nBullets) {
+  const res = await fetch(`${API_BASE}/simplify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, mode, bullets: nBullets })
+  });
+  if (!res.ok) {
+    throw new Error(`Request failed with status ${res.status}`);
+  }
+  return await res.json();
+}
+
+async function extractPdf(file) {
+  if (!file || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
+    throw new Error("Please select a valid PDF file.");
+  }
+  if (!window.pdfjsLib) {
+    throw new Error("PDF library did not load.");
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  const data = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
+  const maxPages = Math.min(pdf.numPages, 25);
+
+  let text = "";
+  for (let i = 1; i <= maxPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageStr = content.items.map(item => item.str).join(" ").replace(/\s+/g, " ").trim();
+    if (pageStr) text += (text ? "\n\n" : "") + pageStr;
+  }
+
+  text = text.trim();
+  if (!text) {
+    throw new Error("No selectable text found in PDF.");
+  }
+
+  const maxChars = 12000;
+  const truncated = text.length > maxChars;
+  if (truncated) text = text.slice(0, maxChars);
+
+  return {
+    text,
+    pages: pdf.numPages,
+    words: words(text),
+    truncated
+  };
+}
+
 const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
 backendStatus().then(h => {
   $("status").className = "status " + (h ? "ok" : "off");
@@ -44,10 +107,7 @@ async function loadPdf(file) {
   if (!file) return;
   note("Reading " + file.name + "...");
   try {
-    if (typeof window.extractPdf !== "function") {
-      throw new Error("PDF extractor is not loaded.");
-    }
-    const r = await window.extractPdf(file);
+    const r = await extractPdf(file);
     $("input").value = r.text; $("input").dispatchEvent(new Event("input"));
     note("\u2713 " + file.name + ": " + r.pages + " pages, " + r.words + " words extracted" + (r.truncated ? " (cut to the first part, file is very long)" : ""));
   } catch (e) { note(e.message, true); }
