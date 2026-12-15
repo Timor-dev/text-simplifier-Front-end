@@ -6,30 +6,6 @@ const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
 const mins = w => Math.max(1, Math.round(w / 200));
 let mode = "simplify", lastResult = null;
 
-const API_BASE = "https://text-simplifier-backend-vu3s.onrender.com";
-
-async function backendStatus() {
-  try {
-    const res = await fetch(`${API_BASE}/health`);
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (e) {
-    return null;
-  }
-}
-
-async function analyzeAndSimplify(text, mode, nBullets) {
-  const res = await fetch(`${API_BASE}/simplify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, mode, bullets: nBullets })
-  });
-  if (!res.ok) {
-    throw new Error(`Request failed with status ${res.status}`);
-  }
-  return await res.json();
-}
-
 const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
 backendStatus().then(h => {
   $("status").className = "status " + (h ? "ok" : "off");
