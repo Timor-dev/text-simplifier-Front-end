@@ -30,45 +30,6 @@ async function analyzeAndSimplify(text, mode, nBullets) {
   return await res.json();
 }
 
-async function extractPdf(file) {
-  if (!file || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
-    throw new Error("Please select a valid PDF file.");
-  }
-  if (!window.pdfjsLib) {
-    throw new Error("PDF library did not load.");
-  }
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-
-  const data = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data }).promise;
-  const maxPages = Math.min(pdf.numPages, 25);
-
-  let text = "";
-  for (let i = 1; i <= maxPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const pageStr = content.items.map(item => item.str).join(" ").replace(/\s+/g, " ").trim();
-    if (pageStr) text += (text ? "\n\n" : "") + pageStr;
-  }
-
-  text = text.trim();
-  if (!text) {
-    throw new Error("No selectable text found in PDF.");
-  }
-
-  const maxChars = 12000;
-  const truncated = text.length > maxChars;
-  if (truncated) text = text.slice(0, maxChars);
-
-  return {
-    text,
-    pages: pdf.numPages,
-    words: words(text),
-    truncated
-  };
-}
-
 const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", stub: "Demo mode (model not connected)" };
 backendStatus().then(h => {
   $("status").className = "status " + (h ? "ok" : "off");
