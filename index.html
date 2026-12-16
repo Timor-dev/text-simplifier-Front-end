@@ -40,7 +40,9 @@
 @media (max-width: 600px) {
   #results .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-#scores.hidden { display: none }
+#scores.hidden, #scoringTitle.hidden { display: none }
+.score-change.harder { background: #fff1e8; color: #803215 }
+#scoringTitle { margin: 0 0 0.7rem }
 </style>
 </head>
 <body>
@@ -85,13 +87,10 @@
   <p id="summaryError" class="note bad hidden" role="alert"></p>
 
   <section id="results" class="hidden">
-    <details id="qualityTest" class="card hidden">
-      <summary><strong>Measured summary quality · 40% on 5 new samples</strong></summary>
-      <p>We checked whether each summary retained all three required facts without a material factual change. The updated server passed 2 of 5 new English passages and 19 of 20 passages used during development. These results describe the test samples.</p>
-    </details>
+    <h2 id="scoringTitle">Readability Scoring</h2>
     <div class="grid score-grid" id="scores">
       <div class="card score-card">
-        <h2>Original readability</h2>
+        <h3>Original difficulty</h3>
         <div class="score"><b id="scoreBefore">-</b><span class="score-max" id="maxBefore">/ 28</span><span id="levelBefore" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markBefore"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -99,7 +98,7 @@
         <p class="score-caption" id="captionBefore">Estimated reading grade. Lower is easier.</p>
       </div>
       <div class="card score-card">
-        <h2>Summary readability</h2>
+        <h3>Summary difficulty</h3>
         <div class="score"><b id="scoreAfter">-</b><span class="score-max" id="maxAfter">/ 28</span><span id="levelAfter" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markAfter"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -108,6 +107,10 @@
       </div>
     </div>
     <p class="score-change" id="delta" role="status"></p>
+    <details id="qualityTest" class="card hidden">
+      <summary><strong>Measured summary quality · 40% on 5 new samples</strong></summary>
+      <p>We checked whether each summary retained all three required facts without a material factual change. The updated server passed 2 of 5 new English passages and 19 of 20 passages used during development. These results describe the test samples.</p>
+    </details>
 
     <div class="card">
       <div class="row between">
@@ -150,7 +153,20 @@ async function readInBrowser(file) {
     for (let p = 1; p <= maxPages && fullText.length <= maxChars; p++) {
       const page = await pdf.getPage(p);
       const content = await page.getTextContent();
-      const pageText = content.items.map(item => item.str).join(" ").replace(/\s+/g, " ").trim();
+      const items = content.items.filter(item => typeof item.str === "string");
+      const weight = new Map();
+      for (const item of items) {
+        const size = Math.round(Math.abs(item.height || 0));
+        if (size && item.str.trim()) weight.set(size, (weight.get(size) || 0) + item.str.trim().length);
+      }
+      const bodySize = [...weight].sort((a,b) => b[1] - a[1])[0]?.[0] || 0;
+      const pageText = items.map(item => {
+        const value = item.str.replace(/\s+/g, " ").trim();
+        if (!value) return "";
+        const size = Math.abs(item.height || 0);
+        return bodySize && size >= bodySize * 1.35 && value.length <= 180
+          ? "\n\n" + value + "\n\n" : " " + value;
+      }).join("").replace(/\n\s*\n/g, "\n\n").trim();
       if (pageText) fullText += (fullText ? "\n\n" : "") + pageText;
       page.cleanup();
     }
@@ -361,6 +377,8 @@ async function runSummary(useQuick = false) {
     const quick = r.model === "browser_extract";
     const serverExtract = r.model === "server_extract";
     $("scores").classList.toggle("hidden", quick);
+    $("scoringTitle").classList.toggle("hidden", quick);
+    $("delta").classList.remove("harder");
     $("qualityTest").classList.toggle("hidden", r.summary_version !== "bilingual-lite-4");
     if (quick) {
       $("delta").textContent = (useQuick ? "" : "The model was slow or unavailable. ")
@@ -389,9 +407,10 @@ async function runSummary(useQuick = false) {
         fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
       }
       const change = Number((r.scoreAfter - r.scoreBefore).toFixed(1));
+      $("delta").classList.toggle("harder", !arabic && change > 0);
       const comparison = change === 0 ? "Estimated difficulty unchanged."
         : change < 0 ? "Reading grade dropped by " + Math.abs(change).toFixed(1) + "."
-        : "Reading grade rose by " + change.toFixed(1) + ".";
+        : "This summary is harder to read by " + change.toFixed(1) + " grade points.";
       $("delta").textContent = arabic
         ? "Arabic phrase rules. Scores show average words per sentence."
         : (serverExtract ? "The server selected original sentences. " : "") + comparison;
