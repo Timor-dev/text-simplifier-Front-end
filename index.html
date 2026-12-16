@@ -41,6 +41,7 @@
   #results .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 #scores.hidden { display: none }
+#simplifiedText { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65 }
 </style>
 </head>
 <body>
@@ -50,8 +51,8 @@
 </header>
 <main>
   <section class="hero">
-    <h1>Summarize scientific text in bullet points</h1>
-    <p>Paste English or Arabic text, or upload a PDF to get the key points.</p>
+    <h1>Text Simplification and Scoring</h1>
+    <p>Paste English or Arabic text, or upload a PDF to simplify it or get the key points.</p>
   </section>
 
   <section class="card">
@@ -75,7 +76,8 @@
       <span class="muted" id="count">0 words</span>
       <div class="row">
         <button class="ghost" id="clear">Clear</button>
-        <button class="primary" id="go">Summarize in points</button>
+        <button class="primary" id="simplifyBtn">Simplify text</button>
+        <button class="ghost" id="go">Summarize in points</button>
         <button class="ghost" id="quick">Quick summary</button>
       </div>
     </div>
@@ -95,7 +97,7 @@
         <p class="score-caption" id="captionBefore">Estimated reading grade. Lower is easier.</p>
       </div>
       <div class="card score-card">
-        <h2>Summary readability</h2>
+        <h2 id="afterTitle">Summary readability</h2>
         <div class="score"><b id="scoreAfter">-</b><span class="score-max" id="maxAfter">/ 28</span><span id="levelAfter" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markAfter"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -111,6 +113,7 @@
         <div class="row"><button class="ghost" id="dl">Download .txt</button><button class="ghost" id="copy">Copy</button></div>
       </div>
       <div id="bulletsBox"><ul dir="auto" id="bullets"></ul></div>
+      <p id="simplifiedText" dir="auto" class="hidden"></p>
       <details>
         <summary>Show original text</summary>
         <p dir="auto" id="orig"></p>
@@ -193,6 +196,7 @@ const pct = s => Math.min(100, Math.max(0, (s - 0.6) / 27.4 * 100)) + "%";
 
 let lastResult = null;
 const SUMMARY_TIMEOUT_MS = 30000;
+const SIMPLIFY_TIMEOUT_MS = 75000;
 
 const API_BASE = location.hostname === "127.0.0.1" && location.port === "8765" ? "" : "https://text-simplifier-backend-vu3s.onrender.com";
 
@@ -206,11 +210,11 @@ async function backendStatus() {
   }
 }
 
-async function summarize(text, nBullets, signal) {
+async function requestResult(text, mode, nBullets, signal) {
   const res = await fetch(`${API_BASE}/simplify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, mode: "bullets", bullets: nBullets }),
+    body: JSON.stringify({ text, mode, bullets: nBullets }),
     signal
   });
   if (!res.ok) {
@@ -220,11 +224,17 @@ async function summarize(text, nBullets, signal) {
     throw error;
   }
   const result = await res.json();
-  if (!Array.isArray(result.bullets) || !result.bullets.length) {
+  if (mode === "bullets" && (!Array.isArray(result.bullets) || !result.bullets.length)) {
     throw new Error("The server did not return any points. Try a different passage.");
   }
   if (/\p{Script=Arabic}/u.test(text) && result.model !== "arabic_rules") {
     throw new Error("Arabic support requires the updated server. Please try again after deployment.");
+  }
+  if (mode === "simplify" && (typeof result.simplified !== "string" || !result.simplified.trim())) {
+    throw new Error("The server did not return simplified text.");
+  }
+  if (!Number.isFinite(result.scoreBefore) || !Number.isFinite(result.scoreAfter)) {
+    throw new Error("The server did not return readability scores.");
   }
   return result;
 }
@@ -265,7 +275,7 @@ function quickSummary(text, requested) {
   return {model:"browser_extract", language:arabic ? "ar" : "en", bullets};
 }
 
-const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", server_extract: "Selected original sentences", stub: "Demo mode (model not connected)" };
+const MODEL_LABEL = { finetuned: "Fine-tuned model", base: "Base model (test)", server_extract: "Selected original sentences", english_rules: "English phrase rules", stub: "Demo mode (model not connected)" };
 function showStatus(h) {
   const ready = h?.ok && h.model === "finetuned";
   $("status").className = "status " + (ready ? "ok" : "off");
@@ -288,10 +298,11 @@ $("copy").onclick = () => {
 $("dl").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([outputText()], { type: "text/plain" }));
-  a.download = "summary.txt";
+  a.download = lastResult.mode === "simplify" ? "simplified-text.txt" : "summary.txt";
   a.click();
 };
 function outputText() {
+  if (lastResult.mode === "simplify") return lastResult.simplified;
   return lastResult.bullets.map(point => "- " + point).join("\n");
 }
 
@@ -325,34 +336,41 @@ function fill(which, s) {
   requestAnimationFrame(() => setTimeout(() => $("mark" + which).style.left = pct(s), 30));
 }
 
-async function runSummary(useQuick = false) {
+async function runTextTask(task = "bullets") {
+  const simplify = task === "simplify";
+  const useQuick = task === "quick";
   const text = $("input").value.trim();
   if (!text) { $("input").focus(); return; }
   $("results").classList.add("hidden");
   $("loading").classList.remove("hidden");
   $("summaryError").classList.add("hidden");
-  $("loadingText").textContent = "Preparing your bullet points…";
+  $("loadingText").textContent = simplify ? "Simplifying your text…" : "Preparing your bullet points…";
   const slowMessage = setTimeout(() => {
-    $("loadingText").textContent = "Waiting for the model. If it does not respond, a quick summary will appear.";
+    $("loadingText").textContent = simplify
+      ? "Still simplifying. Short passages are usually faster."
+      : "Waiting for the model. If it does not respond, a quick summary will appear.";
   }, 12000);
-  const signal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
-  const controls = ["go", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+  const signal = AbortSignal.timeout(simplify ? SIMPLIFY_TIMEOUT_MS : SUMMARY_TIMEOUT_MS);
+  const controls = ["go", "simplifyBtn", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
   controls.forEach(id => $(id).disabled = true);
   try {
     const n = $("nBullets").value;
     const requested = n ? Number(n) : null;
     let result;
-    if (useQuick) {
+    if (simplify) {
+      result = await requestResult(text, "simplify", null, signal);
+    } else if (useQuick) {
       result = quickSummary(text, requested);
     } else {
       try {
-        result = await summarize(text, requested, signal);
+        result = await requestResult(text, "bullets", requested, signal);
       } catch (error) {
         if (!signal.aborted && !(error instanceof TypeError) && !(error.status >= 500)) throw error;
         result = quickSummary(text, requested);
       }
     }
-    const r = lastResult = result;
+    const r = lastResult = {...result, mode: simplify ? "simplify" : "bullets"};
+    $("afterTitle").textContent = simplify ? "Simplified readability" : "Summary readability";
     const quick = r.model === "browser_extract";
     const serverExtract = r.model === "server_extract";
     $("scores").classList.toggle("hidden", quick);
@@ -383,18 +401,25 @@ async function runSummary(useQuick = false) {
         fill("Before", r.scoreBefore); fill("After", r.scoreAfter);
       }
       const d = r.scoreBefore - r.scoreAfter;
-      $("delta").textContent = serverExtract ? "The server selected original sentences." : arabic ? "Arabic phrase rules · Check the meaning against the original." :
+      $("delta").textContent = simplify && r.simplification_method === "unchanged"
+        ? "No lower reading grade was achieved. Original text retained."
+        : simplify && r.simplified.trim().replace(/\s+/g, " ") === text.replace(/\s+/g, " ")
+        ? "No simpler wording was found for this passage."
+        : serverExtract ? "The server selected original sentences." : arabic ? "Arabic phrase rules · Check the meaning against the original." :
         d === 0 ? "Estimated difficulty unchanged" :
         d > 0 ? "Difficulty dropped by " + d.toFixed(1) + " points" : "Difficulty went up by " + (-d).toFixed(1) + " points";
     }
     $("orig").textContent = text;
-    $("resTitle").textContent = quick ? "Quick summary" : serverExtract ? "Selected key points" : r.model === "stub" ? "Demo summary" : "Summary";
-    $("bullets").replaceChildren(...r.bullets.map(point => {
+    $("bulletsBox").classList.toggle("hidden", simplify);
+    $("simplifiedText").classList.toggle("hidden", !simplify);
+    $("simplifiedText").textContent = simplify ? r.simplified : "";
+    $("resTitle").textContent = simplify ? "Simplified text" : quick ? "Quick summary" : serverExtract ? "Selected key points" : r.model === "stub" ? "Demo summary" : "Summary";
+    $("bullets").replaceChildren(...(simplify ? [] : r.bullets).map(point => {
       const item = document.createElement("li");
       item.textContent = point;
       return item;
     }));
-    const a = words(text), b = words(r.bullets.join(" "));
+    const a = words(text), b = words(simplify ? r.simplified : r.bullets.join(" "));
     $("wBefore").textContent = a; $("wAfter").textContent = b;
     $("cut").textContent = Math.abs(Math.round((1 - b / a) * 100)) + "%";
     $("sizeLabel").textContent = b > a ? "more words" : b < a ? "fewer words" : "change in word count";
@@ -402,7 +427,9 @@ async function runSummary(useQuick = false) {
     $("rt").textContent = seconds >= 60 ? Math.floor(seconds / 60) + " min " + seconds % 60 + " sec" : seconds + " sec";
     $("results").classList.remove("hidden");
   } catch (error) {
-    $("summaryError").textContent = error.message || "Could not summarize this text.";
+    $("summaryError").textContent = signal.aborted && simplify
+      ? "The model took too long. Try a shorter passage."
+      : error.message || "Could not process this text.";
     $("summaryError").classList.remove("hidden");
   } finally {
     clearTimeout(slowMessage);
@@ -410,8 +437,9 @@ async function runSummary(useQuick = false) {
     controls.forEach(id => $(id).disabled = false);
   }
 }
-$("go").onclick = () => runSummary();
-$("quick").onclick = () => runSummary(true);
+$("simplifyBtn").onclick = () => runTextTask("simplify");
+$("go").onclick = () => runTextTask();
+$("quick").onclick = () => runTextTask("quick");
 
 </script>
 </body>
