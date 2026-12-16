@@ -42,7 +42,11 @@
 }
 #scores.hidden, #scoringTitle.hidden { display: none }
 .score-change.harder { background: #fff1e8; color: #803215 }
+#simplifiedText { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65 }
 #scoringTitle { margin: 0 0 0.7rem }
+#qualityTest { margin-top: 12px; padding: 12px; border: 1px solid #dce2f3; border-radius: 8px; background: #f7f8fe }
+#qualityTest summary { cursor: pointer }
+#qualityTest p { margin: 8px 0 0; font-size: 0.9rem }
 </style>
 </head>
 <body>
@@ -52,8 +56,8 @@
 </header>
 <main>
   <section class="hero">
-    <h1>Text Simplification and Scoring</h1>
-    <p>Paste text or upload a PDF to get key points. Server summaries include readability scores.</p>
+    <h1>Text Simplification by Scoring</h1>
+    <p>Paste text or upload a PDF to rewrite it in simpler language and compare readability. You can also summarize it in points.</p>
   </section>
 
   <section class="card">
@@ -77,7 +81,8 @@
       <span class="muted" id="count">0 words</span>
       <div class="row">
         <button class="ghost" id="clear">Clear</button>
-        <button class="primary" id="go">Summarize in points</button>
+        <button class="primary" id="simplifyBtn">Simplify &amp; Score</button>
+        <button class="ghost" id="go">Summarize in points</button>
         <button class="ghost" id="quick">Quick summary</button>
       </div>
     </div>
@@ -90,7 +95,7 @@
     <h2 id="scoringTitle">Readability Scoring</h2>
     <div class="grid score-grid" id="scores">
       <div class="card score-card">
-        <h3>Original difficulty</h3>
+        <h3 id="beforeTitle">Original difficulty</h3>
         <div class="score"><b id="scoreBefore">-</b><span class="score-max" id="maxBefore">/ 28</span><span id="levelBefore" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markBefore"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -98,7 +103,7 @@
         <p class="score-caption" id="captionBefore">Estimated reading grade. Lower is easier.</p>
       </div>
       <div class="card score-card">
-        <h3>Summary difficulty</h3>
+        <h3 id="afterTitle">Summary difficulty</h3>
         <div class="score"><b id="scoreAfter">-</b><span class="score-max" id="maxAfter">/ 28</span><span id="levelAfter" class="pill">-</span></div>
         <div class="gauge" aria-hidden="true"><div class="bar"><div class="mark" id="markAfter"></div></div>
           <div class="ticks"><span>0.6 · Easy</span><span>28 · Hard</span></div>
@@ -107,10 +112,6 @@
       </div>
     </div>
     <p class="score-change" id="delta" role="status"></p>
-    <details id="qualityTest" class="card hidden">
-      <summary><strong>Measured summary quality · 40% on 5 new samples</strong></summary>
-      <p>We checked whether each summary retained all three required facts without a material factual change. The updated server passed 2 of 5 new English passages and 19 of 20 passages used during development. These results describe the test samples.</p>
-    </details>
 
     <div class="card">
       <div class="row between">
@@ -118,6 +119,7 @@
         <div class="row"><button class="ghost" id="dl">Download .txt</button><button class="ghost" id="copy">Copy</button></div>
       </div>
       <div id="bulletsBox"><ul dir="auto" id="bullets"></ul></div>
+      <p id="simplifiedText" dir="auto" class="hidden"></p>
       <details>
         <summary>Show original text</summary>
         <p dir="auto" id="orig"></p>
@@ -128,6 +130,10 @@
         <div><b id="cut">-</b><span id="sizeLabel">shorter</span></div>
         <div><b id="rt">-</b><span>estimated reading time saved</span></div>
       </div>
+      <details id="qualityTest" class="hidden">
+        <summary><strong>40% accuracy on 5 new English test texts</strong></summary>
+        <p>Two of five summaries kept all three required facts without changing their meaning. This is a test-set result. It does not score the summary above.</p>
+      </details>
     </div>
   </section>
 </main>
@@ -226,11 +232,11 @@ async function backendStatus() {
   }
 }
 
-async function summarize(text, nBullets, signal) {
+async function requestResult(text, mode, nBullets, signal) {
   const res = await fetch(`${API_BASE}/simplify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, mode: "bullets", bullets: nBullets }),
+    body: JSON.stringify({ text, mode, bullets: nBullets }),
     signal
   });
   if (!res.ok) {
@@ -240,9 +246,10 @@ async function summarize(text, nBullets, signal) {
     throw error;
   }
   const result = await res.json();
-  if (!Array.isArray(result.bullets) || !result.bullets.length ||
+  if ((mode === "bullets" && (!Array.isArray(result.bullets) || !result.bullets.length)) ||
+      (mode === "simplify" && (typeof result.simplified !== "string" || !result.simplified.trim())) ||
       !Number.isFinite(result.scoreBefore) || !Number.isFinite(result.scoreAfter)) {
-    throw new Error("The server did not return points and readability scores. Try a different passage.");
+    throw new Error("The server did not return text and scores. Try a different passage.");
   }
   if (/\p{Script=Arabic}/u.test(text) && result.model !== "arabic_rules") {
     throw new Error("Arabic support requires the updated server. Please try again after deployment.");
@@ -309,10 +316,11 @@ $("copy").onclick = () => {
 $("dl").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([outputText()], { type: "text/plain" }));
-  a.download = "summary.txt";
+  a.download = lastResult.mode === "simplify" ? "simplified-text.txt" : "summary.txt";
   a.click();
 };
 function outputText() {
+  if (lastResult.mode === "simplify") return lastResult.simplified;
   return lastResult.bullets.map(point => "- " + point).join("\n");
 }
 
@@ -346,45 +354,54 @@ function fill(which, s) {
   requestAnimationFrame(() => setTimeout(() => $("mark" + which).style.left = pct(s), 30));
 }
 
-async function runSummary(useQuick = false) {
+async function runTextTask(task = "bullets") {
+  const simplify = task === "simplify";
+  const useQuick = task === "quick";
   const text = $("input").value.trim();
   if (!text) { $("input").focus(); return; }
   $("results").classList.add("hidden");
   $("loading").classList.remove("hidden");
   $("summaryError").classList.add("hidden");
-  $("loadingText").textContent = "Preparing your bullet points…";
+  $("loadingText").textContent = simplify ? "Simplifying your text…" : "Preparing your bullet points…";
   const slowMessage = setTimeout(() => {
-    $("loadingText").textContent = "Waiting for the model. If it does not respond, a quick summary will appear.";
+    $("loadingText").textContent = simplify ? "Still simplifying. Short passages are usually faster."
+      : "Waiting for the model. If it does not respond, a quick summary will appear.";
   }, 12000);
-  const signal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
-  const controls = ["go", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+  const signal = AbortSignal.timeout(simplify ? 75000 : SUMMARY_TIMEOUT_MS);
+  const controls = ["go", "simplifyBtn", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
   controls.forEach(id => $(id).disabled = true);
   try {
     const n = $("nBullets").value;
     const requested = n ? Number(n) : null;
     let result;
-    if (useQuick) {
+    if (simplify) {
+      result = await requestResult(text, "simplify", null, signal);
+    } else if (useQuick) {
       result = quickSummary(text, requested);
     } else {
       try {
-        result = await summarize(text, requested, signal);
+        result = await requestResult(text, "bullets", requested, signal);
       } catch (error) {
         if (!signal.aborted && !(error instanceof TypeError) && !(error.status >= 500)) throw error;
         result = quickSummary(text, requested);
       }
     }
-    const r = lastResult = result;
+    const r = lastResult = {...result, mode: simplify ? "simplify" : "bullets"};
+    const arabic = r.model === "arabic_rules";
+    $("scoringTitle").textContent = arabic ? "Sentence length comparison" : "Readability Scoring";
+    $("beforeTitle").textContent = arabic ? "Original sentence length" : "Original difficulty";
+    $("afterTitle").textContent = arabic ? (simplify ? "Simplified sentence length" : "Summary sentence length")
+      : (simplify ? "Simplified difficulty" : "Summary difficulty");
     const quick = r.model === "browser_extract";
     const serverExtract = r.model === "server_extract";
     $("scores").classList.toggle("hidden", quick);
     $("scoringTitle").classList.toggle("hidden", quick);
     $("delta").classList.remove("harder");
-    $("qualityTest").classList.toggle("hidden", r.summary_version !== "bilingual-lite-4");
+    $("qualityTest").classList.toggle("hidden", !["bilingual-lite-4", "bilingual-lite-5", "bilingual-lite-6"].includes(r.summary_version));
     if (quick) {
       $("delta").textContent = (useQuick ? "" : "The model was slow or unavailable. ")
         + "Quick summary selected sentences from the original text.";
     } else {
-      const arabic = r.model === "arabic_rules";
       if (!arabic) showStatus({ok: true, model: r.model});
       else {
         $("status").className = "status";
@@ -411,18 +428,23 @@ async function runSummary(useQuick = false) {
       const comparison = change === 0 ? "Estimated difficulty unchanged."
         : change < 0 ? "Reading grade dropped by " + Math.abs(change).toFixed(1) + "."
         : "This summary is harder to read by " + change.toFixed(1) + " grade points.";
-      $("delta").textContent = arabic
+      $("delta").textContent = simplify && r.simplification_method === "unchanged"
+        ? "No lower reading grade was found. Original text retained."
+        : arabic
         ? "Arabic phrase rules. Scores show average words per sentence."
         : (serverExtract ? "The server selected original sentences. " : "") + comparison;
     }
     $("orig").textContent = text;
-    $("resTitle").textContent = quick ? "Quick summary" : serverExtract ? "Selected key points" : r.model === "stub" ? "Demo summary" : "Summary";
-    $("bullets").replaceChildren(...r.bullets.map(point => {
+    $("bulletsBox").classList.toggle("hidden", simplify);
+    $("simplifiedText").classList.toggle("hidden", !simplify);
+    $("simplifiedText").textContent = simplify ? r.simplified : "";
+    $("resTitle").textContent = simplify ? "Simplified text" : quick ? "Quick summary" : serverExtract ? "Selected key points" : r.model === "stub" ? "Demo summary" : "Summary";
+    $("bullets").replaceChildren(...(simplify ? [] : r.bullets).map(point => {
       const item = document.createElement("li");
       item.textContent = point;
       return item;
     }));
-    const a = words(text), b = words(r.bullets.join(" "));
+    const a = words(text), b = words(simplify ? r.simplified : r.bullets.join(" "));
     $("wBefore").textContent = a; $("wAfter").textContent = b;
     const percent = Math.abs(b - a) * 100 / a;
     $("cut").textContent = b === a ? "0%" : percent < 0.1 ? "<0.1%" : percent.toFixed(1) + "%";
@@ -431,7 +453,7 @@ async function runSummary(useQuick = false) {
     $("rt").textContent = seconds >= 60 ? Math.floor(seconds / 60) + " min " + seconds % 60 + " sec" : seconds + " sec";
     $("results").classList.remove("hidden");
   } catch (error) {
-    $("summaryError").textContent = error.message || "Could not summarize this text.";
+    $("summaryError").textContent = signal.aborted && simplify ? "Simplification timed out. Try a shorter passage." : error.message || "Could not process this text.";
     $("summaryError").classList.remove("hidden");
   } finally {
     clearTimeout(slowMessage);
@@ -439,8 +461,9 @@ async function runSummary(useQuick = false) {
     controls.forEach(id => $(id).disabled = false);
   }
 }
-$("go").onclick = () => runSummary();
-$("quick").onclick = () => runSummary(true);
+$("simplifyBtn").onclick = () => runTextTask("simplify");
+$("go").onclick = () => runTextTask();
+$("quick").onclick = () => runTextTask("quick");
 
 </script>
 </body>
