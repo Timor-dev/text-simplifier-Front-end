@@ -51,3 +51,103 @@ select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8
 #bulletsBox{margin:14px 0;padding:14px 18px;border-radius:10px;background:#eefbf1;border:1px solid #c9ecd2}
 #bulletsBox ul{margin:0;padding-left:20px;line-height:1.8}
 .stats{flex-wrap:wrap}
+
+/* Soft sage and warm stone */
+:root {
+  --bg: #e9e5d9;
+  --card: #f4f0e5;
+  --ink: #26352f;
+  --muted: #52645a;
+  --pri: #285948;
+  --line: #c8cec0;
+  --field: #ebece1;
+  --wash: #e1e8dc;
+  --warm: #e8ddc8;
+}
+body {
+  background: radial-gradient(ellipse at 8% 0%, #d9e4d7 0, transparent 62%),
+    linear-gradient(150deg, #e1e7db, var(--bg) 60%);
+  min-height: 100vh;
+}
+body > header {
+  background: #e0e7db;
+  border-bottom-color: #bacbbb;
+}
+.logo { background: #315d4d; color: #f6f1e7 }
+.tag { color: #315646; background: #d0dfd2 }
+main { padding-top: 28px }
+.hero { margin-block: 12px 25px }
+.hero h1 { color: #254a3d; font-size: clamp(1.55rem, 4vw, 2.25rem); letter-spacing: -0.035em }
+.hero p { line-height: 1.6 }
+.card {
+  border-color: var(--line);
+  border-radius: 18px;
+  box-shadow: 0 10px 24px #3648380c;
+}
+textarea, select {
+  color: var(--ink);
+  background: var(--field);
+  border-color: var(--line);
+}
+textarea::placeholder { color: #59685f }
+.primary { background: var(--pri); color: #f7f3ea; box-shadow: 0 3px 8px #24483828 }
+.primary:hover { background: #204737 }
+.ghost { background: var(--wash); color: #2d4f41; border-color: #c2cfbf }
+.ghost:hover { background: #d4e1d3 }
+.link { color: #255847; text-underline-offset: 4px }
+.link:hover { text-decoration: underline }
+button:focus-visible, summary:focus-visible, select:focus-visible, details a:focus-visible {
+  outline: 2px solid #2a6351;
+  outline-offset: 3px;
+}
+button:disabled { cursor: wait; opacity: 0.65 }
+body .score-card { border-top-color: #698b78 }
+body .score-card:last-child { border-top-color: #b5986e }
+.score-card .score b { color: #254a3d }
+body .score-card .bar {
+  background: linear-gradient(to right, #83ad91 27%, #c8aa73 27% 56.2%, #be847c 56.2%);
+}
+.mark { background: #293c34 }
+.pill { background: #e3e7dc; color: #425648 }
+.pill.easy { background: #dce8d9; color: #28513c }
+.pill.medium { background: var(--warm); color: #674f25 }
+.pill.hard { background: #edd9d4; color: #783d37 }
+body .score-change { background: #dce8df; color: #284e40 }
+body .score-change.harder { background: #efe1cc; color: #76451d }
+body #results .stats div { background: #e6e8dc }
+body #results #qualityTest {
+  background: #e2e9df;
+  border: 1px solid #c5d1c4;
+  border-radius: 10px;
+  padding: 12px;
+}
+#qualityTest summary { color: #2e5344 }
+#bulletsBox, .compare .out, #simplifiedText {
+  background: #e4ebdf;
+  border: 1px solid #c4d2bf;
+  border-radius: 12px;
+}
+#simplifiedText { padding: 14px 16px; line-height: 1.75 }
+#bulletsBox ul { padding-inline-start: 20px; padding-inline-end: 0 }
+#bulletsBox li + li { margin-top: 7px }
+.compare p, #orig {
+  background: #ece9df;
+  border-radius: 10px;
+}
+#orig { padding: 12px; line-height: 1.65 }
+.note { background: #dce8db; color: #315849 }
+.note.bad { background: #ecd9d2; color: #76372f }
+.card.drag { background: #dae9de; outline-color: #477462 }
+.status i { background: #b2935e }
+.status.ok i { background: #548263 }
+.status.off i { background: #a76b62 }
+@media (max-width: 600px) {
+  body > header { padding: 13px 18px }
+  main { padding: 19px 14px }
+  .card { padding: 16px }
+  button { padding-inline: 12px }
+  .small { padding-inline: 10px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark { transition: none }
+}
