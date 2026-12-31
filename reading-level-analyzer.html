@@ -35,6 +35,7 @@
 <section class="panel wide metrics"><h2>Model evaluation</h2><p class="muted">OneStopEnglish corpus • document-level classification • topics kept separate between training and test.</p>
 <div class="metric-line"><div class="stat"><span>Held-out accuracy</span><strong id="metricAccuracy">—</strong></div><div class="stat"><span>Held-out macro F1</span><strong id="metricF1">—</strong></div><div class="stat"><span>Test articles</span><strong id="metricCount">—</strong></div></div><p class="muted" id="metricNote">Loading evaluation…</p></section>
 </main><footer class="foot">Your text is sent to the server for analysis. Revision suggestions are rule-based and are not a generative language model.</footer>
+<script src="./reading-service.js"></script>
 <script>
 const $=id=>document.getElementById(id), source=$('source');
 const examples={
@@ -47,27 +48,22 @@ source.addEventListener('input',count);
 $('easy').onclick=()=>{source.value=examples.easy;count()};
 $('hard').onclick=()=>{source.value=examples.hard;count()};
 $('clear').onclick=()=>{$('uploadState').textContent='';source.value='';count();$('overview').classList.add('hidden');$('review').classList.add('hidden');$('empty').classList.remove('hidden');$('error').textContent='';latest=null};
-const apiBase='https://reading-level-analyzer.onrender.com';
-let checkingServer=false;
 let importingFile=false;
 function setStatus(state,label){
  const badge=$('serverStatus'); badge.dataset.state=state; badge.textContent=label;
 }
-async function checkServer(){
- if(checkingServer)return;
- checkingServer=true;
- setStatus('checking','Checking server…');
- try{
-  const response=await fetch(apiBase+'/api/health',{signal:AbortSignal.timeout(65000),cache:'no-store'});
-  if(!response.ok||(await response.json()).status!=='ok')throw Error('Server unavailable');
+window.addEventListener('reading-server-status', ({detail}) => {
+ if(detail==='online'){
   setStatus('online','Server online');
   if($('metricAccuracy').textContent==='—')loadMetrics();
- }catch{
+ }else if(detail==='offline'){
   setStatus('offline','Server offline · Retry');
- }finally{checkingServer=false}
-}
-$('serverStatus').onclick=checkServer;
-window.addEventListener('online',checkServer);
+ }else{
+  setStatus('checking',detail==='waking'?'Waking server…':'Checking server…');
+ }
+});
+$('serverStatus').onclick=()=>ReadingService.health(true);
+window.addEventListener('online',()=>ReadingService.health(true));
 async function extractPdf(file){
  const base=new URL('.',document.baseURI);
  let pdfjs;
@@ -135,15 +131,15 @@ function renderSentences(){let parent=$('sentences');parent.replaceChildren(); i
 }
 $('onlyComplex').onchange=renderSentences;
 $('analyze').onclick=async()=>{let b=$('analyze');b.disabled=true;b.textContent='Analyzing…';$('error').textContent='';try{
- let res=await fetch('https://reading-level-analyzer.onrender.com/api/analyze',{method:'POST',signal:AbortSignal.timeout(75000),headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source.value})});
+ let res=await ReadingService.request('/api/analyze',{method:'POST',signal:AbortSignal.timeout(125000),headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source.value})});
  let d=await res.json();if(res.ok)setStatus('online','Server online');if(!res.ok)throw new Error(d.error||'Analysis failed');
  latest=d;$('empty').classList.add('hidden');$('overview').classList.remove('hidden');$('review').classList.remove('hidden');
  $('levelName').textContent=d.level;$('level').classList.toggle('adv',d.level==='Advanced');
  $('ease').textContent=d.readability.flesch_ease.toFixed(1);$('grade').textContent=d.readability.fk_grade.toFixed(1);$('avg').textContent=d.readability.avg_sentence_words.toFixed(1);$('flagged').textContent=d.complex_sentence_count+' / '+d.sentences.length;
  $('notes').replaceChildren(...d.notes.map(n=>el('div',n)));renderSentences();
- }catch(e){$('error').textContent=(e.name==='TypeError'||e.name==='TimeoutError')?'Could not reach the analysis server. Check the server status and retry.':e.message;if(e.name==='TypeError'||e.name==='TimeoutError')checkServer()}finally{b.disabled=false;b.textContent='Analyze material'}};
-function loadMetrics(){fetch(apiBase+'/api/metrics',{signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)throw Error('Metrics unavailable');return r.json()}).then(m=>{$('metricAccuracy').textContent=(m.test_accuracy*100).toFixed(2)+'%';$('metricF1').textContent=(m.macro_f1*100).toFixed(2)+'%';$('metricCount').textContent=m.test_documents;$('metricNote').textContent=m.model+' · '+m.train_documents+' training articles · '+m.test_topics+' unseen test topics. Elementary vs advanced only; the model is not a three-level classifier. Sentence flags use heuristics and have not been assigned a classification accuracy.'}).catch(()=>{$('metricNote').textContent='Evaluation data unavailable.'});}
-checkServer();
+ }catch(e){$('error').textContent=(e.name==='TypeError'||e.name==='TimeoutError')?'Could not reach the analysis server. Check the server status and retry.':e.message;if(e.name==='TypeError'||e.name==='TimeoutError')ReadingService.health(true)}finally{b.disabled=false;b.textContent='Analyze material'}};
+function loadMetrics(){ReadingService.request('/api/metrics',{signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)throw Error('Metrics unavailable');return r.json()}).then(m=>{$('metricAccuracy').textContent=(m.test_accuracy*100).toFixed(2)+'%';$('metricF1').textContent=(m.macro_f1*100).toFixed(2)+'%';$('metricCount').textContent=m.test_documents;$('metricNote').textContent=m.model+' · '+m.train_documents+' training articles · '+m.test_topics+' unseen test topics. Elementary vs advanced only; the model is not a three-level classifier. Sentence flags use heuristics and have not been assigned a classification accuracy.'}).catch(()=>{$('metricNote').textContent='Evaluation data unavailable.'});}
+ReadingService.health();
 count();
 </script>
 </body></html>
