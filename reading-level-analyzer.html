@@ -10,7 +10,7 @@
 .server-status{display:inline-flex;align-items:center;gap:7px;margin-left:auto;padding:5px 10px;border:1px solid #71919e;border-radius:999px;background:#214956;color:#f2f9fa;font:inherit;white-space:nowrap}
 .server-status::before{content:"";width:8px;height:8px;border-radius:50%;background:#f5c370}
 .server-status[data-state="online"]::before{background:#70e1aa}.server-status[data-state="offline"]::before{background:#ff9797}
-.head-top{flex-wrap:wrap}.actions #openPdf{background:#e5f3ef;border-color:#82afa4;color:#145c4c}
+.head-top{flex-wrap:wrap}.actions #openPdf{font-weight:700;background:#e5f3ef;border-color:#82afa4;color:#145c4c}
 .dropzone{margin:0 0 13px;border:1px dashed #9ebdb8;border-radius:9px;padding:9px 12px;background:#f6faf9;color:#345c5a;font-size:13px}
 .dropzone.dragging{outline:2px solid #18756c;background:#e5f3ef}.upload-state{min-height:1.4em;margin:4px 0;color:#345c5a;overflow-wrap:anywhere}
 </style>
@@ -20,8 +20,8 @@
 <main>
 <section class="panel">
 <h2>Course material</h2><p class="muted">Paste a lesson, textbook excerpt or article. For more reliable classification, use at least 100 words.</p>
-<div class="actions"><button id="easy" type="button">Foundational example</button><button id="hard" type="button">Advanced example</button><button type="button" id="openPdf">Upload PDF</button><input id="pdfFile" type="file" accept=".pdf,application/pdf" hidden><label class="file-label">Open .txt<input id="file" type="file" accept=".txt,text/plain"></label><button id="clear" type="button">Clear</button></div>
-<div id="dropzone" class="dropzone">Drag and drop a PDF or TXT file here.</div>
+<div class="actions"><button id="easy" type="button">Foundational example</button><button id="hard" type="button">Advanced example</button><label class="file-label" id="openPdf">Upload PDF<input id="pdfFile" type="file" accept=".pdf,application/pdf" aria-label="Upload PDF"></label><label class="file-label">Open .txt<input id="file" type="file" accept=".txt,text/plain"></label><button id="clear" type="button">Clear</button></div>
+<div id="dropzone" class="dropzone">Choose a text-based PDF, or drag it here. Scanned images need OCR before upload.</div>
 <p id="uploadState" class="upload-state" role="status"></p>
 <label for="source" class="muted">English text</label>
 <textarea id="source" maxlength="50000" placeholder="Paste your English text here…"></textarea>
@@ -69,11 +69,11 @@ async function checkServer(){
 $('serverStatus').onclick=checkServer;
 window.addEventListener('online',checkServer);
 async function extractPdf(file){
- const base='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+ const base=new URL('.',document.baseURI);
  let pdfjs;
- try{pdfjs=await import(base+'pdf.min.mjs')}catch{throw Error('The PDF reader could not load. Check your internet connection and try again.')}
- pdfjs.GlobalWorkerOptions.workerSrc=base+'pdf.worker.min.mjs';
- const documentTask=pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false});
+ try{pdfjs=await import(new URL('reading-pdf.min.mjs',base).href)}catch{throw Error('The PDF reader could not load. Refresh this page and try again.')}
+ pdfjs.GlobalWorkerOptions.workerSrc=new URL('reading-pdf.worker.min.mjs',base).href;
+ const documentTask=pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,useWasm:false});
  try{
   const pdf=await documentTask.promise, pages=[];
   for(let number=1;number<=Math.min(pdf.numPages,25);number++){
@@ -90,7 +90,7 @@ async function extractPdf(file){
 async function importFile(file){
  if(!file||importingFile)return;
  importingFile=true;
- $('openPdf').disabled=true;$('analyze').disabled=true;
+ $('pdfFile').disabled=true;$('analyze').disabled=true;
  $('error').textContent='';$('uploadState').textContent='Reading '+file.name+'…';
  try{
   const isPdf=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
@@ -103,13 +103,19 @@ async function importFile(file){
   $('uploadState').textContent='Loaded '+file.name+' · '+$('words').textContent+
    (limited||text.length>50000?' · shortened to the input limit.':'');
  }catch(error){
-  $('uploadState').textContent='';$('error').textContent=error.message;
+  $('uploadState').textContent='';
+  if(error.name==='PasswordException'){
+   $('error').textContent='This PDF is password-protected. Unlock it first, then upload it again.';
+  }else if(error.name==='InvalidPDFException'){
+   $('error').textContent='This PDF is invalid or damaged. Try opening and re-saving it first.';
+  }else{
+   $('error').textContent=error.message;
+  }
  }finally{
   importingFile=false;
-  $('openPdf').disabled=false;$('analyze').disabled=false;
+  $('pdfFile').disabled=false;$('analyze').disabled=false;
  }
 }
-$('openPdf').onclick=()=>$('pdfFile').click();
 for(const id of ['pdfFile','file'])$(id).onchange=event=>{
  const file=event.target.files[0];event.target.value='';importFile(file);
 };
