@@ -47,6 +47,15 @@
 #wordComparison h2 { margin-bottom: 6px }
 #lengthMain { margin: 0; font-size: clamp(1.25rem,4vw,1.7rem); font-weight: 700 }
 #lengthDetail { margin: 5px 0 0 }
+
+.analysis-grid,.analysis-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}
+.analysis-stat{padding:11px;background:#f2f5fa;border-radius:8px;overflow-wrap:anywhere}
+.analysis-stat span,.analysis-stat strong{display:block}
+.analysis-stat strong{font-size:1.3rem}.analysis-level{font-size:1.5rem;font-weight:700;margin:.5rem 0}
+.analysis-sentence{border-left:3px solid #abb8cd;padding:10px 14px;margin:12px 0;background:#f7f9fc;overflow-wrap:anywhere}
+.analysis-sentence.complex{border-left-color:#bc7829}
+.analysis-signal,.analysis-alternative{display:inline-block;padding:2px 7px;margin:3px 6px 3px 0;border-radius:5px;background:#fff1db}
+.analysis-alternative{background:#e4f1ed;color:#155c4e}.analysis-sentence ul{padding-left:1.3rem}
 </style>
 </head>
 <body>
@@ -81,7 +90,8 @@
       <span class="muted" id="count">0 words</span>
       <div class="row">
         <button class="ghost" id="clear">Clear</button>
-        <button class="primary" id="go">Summarize in points</button>
+        <button class="primary" id="analyze">Analyze material</button>
+        <button class="ghost" id="go">Summarize in points</button>
         <button class="ghost" id="quick">Quick summary</button>
       </div>
     </div>
@@ -89,6 +99,19 @@
 
   <section id="loading" class="card hidden" role="status"><div class="spinner"></div><span id="loadingText">Preparing your bullet points…</span></section>
   <p id="summaryError" class="note bad hidden" role="alert"></p>
+
+  <section id="readingAnalysis" class="card hidden">
+    <h2>Reading analysis</h2>
+    <p class="muted">Predicted reading level</p>
+    <div id="levelName" class="analysis-level" role="status"></div>
+<div class="analysis-grid"><div class="analysis-stat"><span>Flesch reading ease</span><strong id="ease">—</strong></div><div class="analysis-stat"><span>Estimated FK grade</span><strong id="grade">—</strong></div><div class="analysis-stat"><span>Words per sentence</span><strong id="avg">—</strong></div><div class="analysis-stat"><span>Flagged sentences</span><strong id="flagged">—</strong></div></div><div class="notes" id="notes"></div><p class="muted">Reading ease is higher for easier text. Grade is an approximate formula, not an official grade placement.</p>
+    <div class="row between">
+      <h2>Sentence review</h2>
+      <label><input type="checkbox" id="onlyComplex" checked> Flagged sentences only</label>
+    </div>
+    <p class="muted">Review signals and vocabulary alternatives manually before making changes.</p>
+    <div id="sentences"></div>
+  </section>
 
   <section id="results" class="hidden">
     <div class="card" id="wordComparison">
@@ -137,6 +160,8 @@
 
     </div>
   </section>
+<section class="card"><h2>Model evaluation</h2><p class="muted">OneStopEnglish corpus • document-level classification • topics kept separate between training and test.</p>
+<div class="analysis-metrics"><div class="analysis-stat"><span>Held-out accuracy</span><strong id="metricAccuracy">—</strong></div><div class="analysis-stat"><span>Held-out macro F1</span><strong id="metricF1">—</strong></div><div class="analysis-stat"><span>Test articles</span><strong id="metricCount">—</strong></div></div><p class="muted" id="metricNote">Loading evaluation…</p></section>
 </main>
 <footer>Text Simplifier &middot; Graduation Project &middot; <span id="modelName"></span></footer>
 <script>
@@ -248,7 +273,7 @@ async function requestSummary(text, nBullets, signal) {
     : Promise.resolve(null);
   const [original, condensed] = await Promise.all([originalRequest, summaryRequest]);
   return {
-    ...summary, model: "logistic_regression",
+    ...summary, model: "logistic_regression", original,
     scoreBefore: original.readability.fk_grade, levelBefore: original.level,
     scoreAfter: condensed?.readability.fk_grade, levelAfter: condensed?.level,
     shortInput: original.readability.word_count < 100
@@ -296,9 +321,98 @@ function showStatus(h) {
   $("status").querySelector("em").textContent = ready ? "Server online" : "Server offline";
   $("modelName").textContent = ready ? "Logistic Regression · Reading level" : "Reading level server unavailable";
 }
-backendStatus().then(h => { if (!lastResult) showStatus(h); });
+let readingAnalysis = null;
+const analysisControls = ["analyze", "go", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+const make = (tag, text, className) => {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+};
 
-$("input").addEventListener("input", () => $("count").textContent = words($("input").value) + " words");
+function renderSentenceReview() {
+  const root = $("sentences");
+  root.replaceChildren();
+  if (!readingAnalysis) return;
+  const flaggedOnly = $("onlyComplex").checked;
+  const rows = readingAnalysis.sentences.filter(row => !flaggedOnly || row.complex || row.word_alternatives.length);
+  if (!rows.length) {
+    root.append(make("p", "No complex sentences or vocabulary alternatives were flagged by the rules.", "muted"));
+    return;
+  }
+  for (const row of rows) {
+    const item = make("article", undefined, "analysis-sentence" + (row.complex ? " complex" : ""));
+    item.append(make("div", row.word_count + " words · estimated grade " + row.estimated_grade, "muted"));
+    item.append(make("p", row.text));
+    for (const reason of row.reasons) item.append(make("span", reason, "analysis-signal"));
+    if (row.suggestions.length) {
+      const list = make("ul");
+      list.append(...row.suggestions.map(suggestion => make("li", suggestion)));
+      item.append(list);
+    }
+    for (const alternative of row.word_alternatives) {
+      item.append(make("span", alternative.original + " → " + alternative.suggestion, "analysis-alternative"));
+    }
+    root.append(item);
+  }
+}
+
+function renderReadingAnalysis(analysis) {
+  readingAnalysis = analysis;
+  $("levelName").textContent = analysis.level;
+  $("ease").textContent = analysis.readability.flesch_ease.toFixed(1);
+  $("grade").textContent = analysis.readability.fk_grade.toFixed(1);
+  $("avg").textContent = analysis.readability.avg_sentence_words.toFixed(1);
+  $("flagged").textContent = analysis.complex_sentence_count + " / " + analysis.sentences.length;
+  $("notes").replaceChildren(...analysis.notes.map(note => make("div", note)));
+  $("readingAnalysis").classList.remove("hidden");
+  renderSentenceReview();
+}
+
+async function loadMetrics() {
+  try {
+    const response = await fetch(API_BASE + "/api/metrics", {signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS)});
+    if (!response.ok) throw new Error("Metrics unavailable");
+    const m = await response.json();
+    $("metricAccuracy").textContent = (m.test_accuracy * 100).toFixed(2) + "%";
+    $("metricF1").textContent = (m.macro_f1 * 100).toFixed(2) + "%";
+    $("metricCount").textContent = m.test_documents;
+    $("metricNote").textContent = m.model + " · " + m.train_documents + " training articles · " + m.test_topics +
+      " unseen test topics. Elementary vs advanced only. Sentence flags use heuristics and have not been assigned a classification accuracy.";
+  } catch {
+    $("metricNote").textContent = "Evaluation data unavailable.";
+  }
+}
+
+$("onlyComplex").onchange = renderSentenceReview;
+$("analyze").onclick = async () => {
+  const text = $("input").value.trim();
+  if (!text) { $("input").focus(); return; }
+  analysisControls.forEach(id => $(id).disabled = true);
+  $("analyze").textContent = "Analyzing…";
+  $("summaryError").classList.add("hidden");
+  $("readingAnalysis").classList.add("hidden");
+  $("results").classList.add("hidden");
+  try {
+    const result = await classify(text, AbortSignal.timeout(SUMMARY_TIMEOUT_MS));
+    showStatus({status: "ok"});
+    renderReadingAnalysis(result);
+  } catch (error) {
+    $("summaryError").textContent = error.message || "Could not analyze the text.";
+    $("summaryError").classList.remove("hidden");
+  } finally {
+    $("analyze").textContent = "Analyze material";
+    analysisControls.forEach(id => $(id).disabled = false);
+  }
+};
+backendStatus().then(showStatus);
+loadMetrics();
+
+$("input").addEventListener("input", () => {
+  $("count").textContent = words($("input").value) + " words";
+  $("readingAnalysis").classList.add("hidden");
+  readingAnalysis = null;
+});
 $("arabicSample").onclick = () => {
   $("input").value = "في الوقت الراهن تقوم النباتات بتحويل الطاقة الضوئية إلى طاقة كيميائية، مما يؤدي إلى تخزين الطاقة في السكريات.";
   $("input").dispatchEvent(new Event("input"));
@@ -369,7 +483,7 @@ async function runSummary(useQuick = false) {
     $("loadingText").textContent = "Waiting for the reading-level server. Quick summary is available if it cannot respond.";
   }, 12000);
   const signal = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
-  const controls = ["go", "quick", "clear", "sample", "arabicSample", "pdf", "pdfBtn", "input", "nBullets"];
+  const controls = analysisControls;
   controls.forEach(id => $(id).disabled = true);
   try {
     const n = $("nBullets").value;
@@ -386,6 +500,7 @@ async function runSummary(useQuick = false) {
       }
     }
     const r = lastResult = result;
+    if (r.original) renderReadingAnalysis(r.original);
     const arabic = r.language === "ar" || r.model === "arabic_rules";
     $("scoringTitle").textContent = arabic ? "متوسط طول الجملة" : "Readability Scoring";
     $("beforeTitle").textContent = arabic ? "طول الجملة في الأصل" : "Original difficulty";
